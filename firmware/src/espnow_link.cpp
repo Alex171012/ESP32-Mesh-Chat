@@ -5,6 +5,7 @@
  * принимают структуры esp_now_recv_info_t / esp_now_send_info_t.
  */
 #include "espnow_link.h"
+#include "config.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_now.h>
@@ -43,6 +44,9 @@ bool espnow_link_init(EspNowRecvCb on_recv, EspNowSendCb on_send) {
 
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
+    /* Канал фиксируем явно: обе платы обязаны быть на одном канале,
+     * иначе ESP-NOW глух при живом BLE. MESH_PROTOCOL §5. */
+    (void)esp_wifi_set_channel(MESH_ESPNOW_CHANNEL, WIFI_SECOND_CHAN_NONE);
     if (esp_now_init() != ESP_OK) return false;
 
     esp_now_register_recv_cb(recv_cb);
@@ -52,7 +56,7 @@ bool espnow_link_init(EspNowRecvCb on_recv, EspNowSendCb on_send) {
     esp_now_peer_info_t peer;
     memset(&peer, 0, sizeof(peer));
     memset(peer.peer_addr, 0xFF, 6);
-    peer.channel = 0;
+    peer.channel = MESH_ESPNOW_CHANNEL;
     peer.encrypt = false;
     esp_now_add_peer(&peer);
 
@@ -81,7 +85,7 @@ void espnow_link_add_peer(const uint8_t mac[6]) {
     esp_now_peer_info_t peer;
     memset(&peer, 0, sizeof(peer));
     memcpy(peer.peer_addr, mac, 6);
-    peer.channel = 0;
+    peer.channel = MESH_ESPNOW_CHANNEL;
     peer.encrypt = false;
     esp_now_add_peer(&peer);
 }

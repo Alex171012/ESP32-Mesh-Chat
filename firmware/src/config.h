@@ -9,6 +9,12 @@
 
 /* Тайминги (MESH_PROTOCOL §5, ARCHITECTURE §4) */
 #define MESH_HELLO_PERIOD_MS    10000
+/* Быстрый старт: первые HELLO идут пачкой, дальше — раз в 10 с.
+ * Убирает долгое "слепое" окно после включения / подключения клиента. */
+#define MESH_HELLO_BURST_COUNT  3
+#define MESH_HELLO_BURST_PERIOD_MS 1500
+/* Пауза между ответными HELLO (защита от шторма при одновременном старте) */
+#define MESH_HELLO_REPLY_GAP_MS 1000
 #define MESH_ONLINE_TIMEOUT_MS  30000
 #define MESH_ACK_TIMEOUT_MS     5000
 #define MESH_DEDUP_SWEEP_MS     1000

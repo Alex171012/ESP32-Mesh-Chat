@@ -34,6 +34,8 @@ static NodeTable  g_nodes;
 
 /* Таймеры (ARCHITECTURE §4) */
 static uint32_t g_last_hello = 0;
+static uint8_t  g_hello_burst_sent = 0;   /* сколько HELLO уже ушло пачкой */
+static uint32_t g_last_hello_reply_ms = 0; /* троттлинг ответных HELLO */
 static uint32_t g_last_dedup_sweep = 0;
 static uint32_t g_last_node_sweep = 0;
 
@@ -178,8 +180,10 @@ static bool sendData(uint16_t dst, const char* text, bool ack_req) {
 
 /* ---- Обработка входящих ESP-NOW ---- */
 
-/* forward declaration — onAck определена ниже onEspNowRecv */
+/* forward declaration — onAck определена ниже onEspNowRecv,
+ * sendHello — выше onEspNowRecv (нужен для ответного HELLO). */
 static void onAck(const Packet& ack);
+static void sendHello();
 
 static void onEspNowRecv(const uint8_t* data, size_t len,
                          const uint8_t* src_mac, int8_t rssi) {
@@ -264,9 +268,24 @@ static void onEspNowRecv(const uint8_t* data, size_t len,
 
     /* HELLO → обновить таблицу узлов */
     if (in.hdr.type == TYPE_HELLO) {
+        bool unknown = (g_nodes.find(in.hdr.src) == nullptr);
         char nm[MESH_NAME_LIMIT + 1] = {0};
         memcpy(nm, in.body.hello.name, in.body.hello.name_len);
         g_nodes.onHello(in.hdr.src, nm, true, rssi, millis());
+        /* Ответный HELLO неизвестному узлу: рукопожатие за ~0.2 с
+         * вместо ожидания своего 10-секундного периода. Троттлинг
+         * защищает от шторма при одновременном старте. */
+        if (unknown) {
+            uint32_t now2 = millis();
+            if (g_last_hello_reply_ms == 0 ||
+                now2 - g_last_hello_reply_ms >= MESH_HELLO_REPLY_GAP_MS) {
+                g_last_hello_reply_ms = now2;
+                g_last_hello = now2;
+                if (g_hello_burst_sent < MESH_HELLO_BURST_COUNT)
+                    g_hello_burst_sent++;
+                sendHello();
+            }
+        }
     }
 }
 
@@ -477,17 +496,23 @@ void setup() {
         Serial.println("[ble] init FAILED ( continuing without gateway )");
     }
 
-    /* Первый HELLO сразу */
+    /* Первый HELLO сразу + пометка пачки быстрого старта */
     sendHello();
     g_last_hello = millis();
+    g_hello_burst_sent = 1;
 }
 
 void loop() {
     uint32_t now = millis();
 
-    /* HELLO каждые 10 с (MESH_PROTOCOL §5) */
-    if (now - g_last_hello >= MESH_HELLO_PERIOD_MS) {
+    /* HELLO: пачка быстрого старта, дальше каждые 10 с (MESH_PROTOCOL §5) */
+    uint32_t hello_period =
+        (g_hello_burst_sent < MESH_HELLO_BURST_COUNT)
+            ? (uint32_t)MESH_HELLO_BURST_PERIOD_MS
+            : (uint32_t)MESH_HELLO_PERIOD_MS;
+    if (now - g_last_hello >= hello_period) {
         g_last_hello = now;
+        if (g_hello_burst_sent < MESH_HELLO_BURST_COUNT) g_hello_burst_sent++;
         sendHello();
     }
 
