@@ -9,12 +9,12 @@ set "PY=C:\Users\Aleksandr\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\py
 
 if exist "%PY%" (
     echo Serving on http://localhost:5500/  (Ctrl+C to stop)
-    "%PY%" -m http.server 5500 --directory "%~dp0"
+    "%PY%" -m http.server 5500 --directory "%~dp0."
     goto :done
 )
 
 rem Вариант 2 (если установлен настоящий Python):
-rem python -m http.server 5500 --directory "%~dp0"
+rem python -m http.server 5500 --directory "%~dp0."
 
 rem Вариант 3: расширение Live Server в VS Code (правый клик по index.html).
 
