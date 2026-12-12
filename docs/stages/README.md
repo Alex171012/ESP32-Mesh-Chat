@@ -43,7 +43,7 @@
 | 7 | `client-07-mobile.md` | Адаптив под мобильный | ✅ |
 | 8 | `client-08-name.md` | Имя узла и первый запуск | ✅ |
 | 9 | `client-09-ble.md` (история) | Проверен вживую, удален в `serial-only` (тэг `ble-baseline`) | ✅→🗑️ |
-| 10 | `client-10-serial.md` | Web Serial + `serial_gateway`, `ready`, фильтр `{` | ✅ код готов, сборка SUCCESS, тесты 29/29; ждет H2s вживую |
+| 10 | `client-10-serial.md` | Web Serial + `serial_gateway`, `ready`, фильтр `{` | ✅ код готов, плата прошита (COM5, `0xE808`, `ready` в логе); ждёт H2s в браузере |
 
 > Этап 9 сохранен в тэге `ble-baseline`. Этап 10 (serial) реализован,
 > ждет H2s вживую (прошивка платы — по отдельному согласованию).
