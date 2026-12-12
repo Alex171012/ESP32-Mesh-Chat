@@ -1,7 +1,7 @@
 /* main.cpp — setup/loop, склейка модулей. ARCHITECTURE §2–4.
  *
- * Одна прошивка на все три платы. Роль шлюза включается, когда к узлу
- * подключается BLE-клиент (ARCHITECTURE §5).
+ * Одна прошивка на три платы. Роль шлюза включается, когда клиент
+ * открывает USB-порт (ARCHITECTURE §5, SERIAL_API).
  *
  * Правило: никаких delay() в цикле — всё на millis() (ARCHITECTURE §4).
  */
@@ -9,10 +9,11 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_mac.h>
+#include <Preferences.h>
 
 #include "config.h"
 #include "espnow_link.h"
-#include "ble_gateway.h"
+#include "serial_gateway.h"
 
 #include "../lib/mesh_core/packet.h"
 #include "../lib/mesh_core/msg_id.h"
@@ -53,17 +54,35 @@ static PendingAck g_pending[kMaxPending];
 /* ---- Вспомогательные функции ---- */
 
 static void loadNameFromNvs() {
-    /* [ПРОВЕРИТЬ] Preferences на железе — здесь заглушка:
-     * имя не задано, пока клиент не вызовет set_name. */
-    g_name[0] = 0;
-    g_name_assigned = false;
+    Preferences prefs;
+    if (!prefs.begin("mesh", true)) { g_name[0] = 0; g_name_assigned = false; return; }
+    String v = prefs.getString("name", "");
+    prefs.end();
+    if (v.length() == 0) { g_name[0] = 0; g_name_assigned = false; return; }
+    strncpy(g_name, v.c_str(), MESH_NAME_LIMIT);
+    g_name[MESH_NAME_LIMIT] = 0;
+    g_name_assigned = true;
 }
 
 static void saveNameToNvs(const char* n) {
     strncpy(g_name, n, MESH_NAME_LIMIT);
     g_name[MESH_NAME_LIMIT] = 0;
     g_name_assigned = true;
-    /* [ПРОВЕРИТЬ] Preferences::putString на реальной плате */
+    Preferences prefs;
+    if (prefs.begin("mesh", false)) {
+        prefs.putString("name", g_name);
+        prefs.end();
+    }
+}
+
+static void clearNameInNvs() {
+    g_name[0] = 0;
+    g_name_assigned = false;
+    Preferences prefs;
+    if (prefs.begin("mesh", false)) {
+        prefs.remove("name");
+        prefs.end();
+    }
 }
 
 static uint16_t nodeIdFromMac() {
@@ -93,13 +112,13 @@ static void macForNode(uint16_t node, uint8_t mac[6]) {
 }
 
 static void sendJson(const char* json) {
-    ble_gateway_send_json(json);
+    serial_gateway_send_json(json);
 }
 
 static void sendStatus(const MsgId& id, const char* state,
                        const uint8_t* path, uint8_t path_len,
                        uint32_t rtt_ms) {
-    if (!ble_gateway_connected()) return;
+    if (!serial_gateway_connected()) return;
     char json[512];
     char path_str[256] = {0};
     size_t po = 0;
@@ -202,17 +221,17 @@ static void onEspNowRecv(const uint8_t* data, size_t len,
             /* Подтверждение доставки → клиенту (MESH_PROTOCOL §6.3) */
             onAck(in);
         } else if (in.hdr.type == TYPE_DATA) {
-            /* Сообщение от другого узла → клиенту по BLE */
-            if (ble_gateway_connected() && in.hdr.src != g_node_id) {
+            /* Сообщение от другого узла → клиенту по serial */
+            if (serial_gateway_connected() && in.hdr.src != g_node_id) {
                 char json[1024];
                 const NodeEntry* src = g_nodes.find(in.hdr.src);
                 /* Экранируем имя и текст: `"` в них ломает JSON всего кадра */
                 char src_name_esc[64];
-                ble_gateway_json_escape(
+                serial_gateway_json_escape(
                     (src && src->name[0]) ? src->name : "",
                     src_name_esc, sizeof(src_name_esc));
                 char text_esc[512];
-                ble_gateway_json_escape((const char*)in.body.data.text,
+                serial_gateway_json_escape((const char*)in.body.data.text,
                                         text_esc, sizeof(text_esc));
                 char path_str[256] = {0};
                 size_t po = 0;
@@ -341,14 +360,14 @@ static void onAck(const Packet& ack) {
     }
 }
 
-/* ---- Колбэк BLE-команд ---- */
+/* ---- Колбэк serial-команд (SERIAL_API §4) ---- */
 
-static void onBleCmd(const BleCommand& cmd) {
+static void onSerialCmd(const SerialCommand& cmd) {
     switch (cmd.type) {
-    case BLE_CMD_SEND: {
+    case SERIAL_CMD_SEND: {
         bool ok = sendData(cmd.dst, cmd.text, cmd.ack);
-        /* Принято шлюзом — сразу (BLE_API §4.2) */
-        if (ble_gateway_connected()) {
+        /* Принято шлюзом — сразу (SERIAL_API §4.2) */
+        if (serial_gateway_connected()) {
             char json[128];
             snprintf(json, sizeof(json),
                      "{\"t\":\"status\",\"id\":\"local\",\"state\":\"%s\"}",
@@ -357,15 +376,15 @@ static void onBleCmd(const BleCommand& cmd) {
         }
         break;
     }
-    case BLE_CMD_NODES: {
-        /* Список узлов: соседи и mesh раздельно (BLE_API §4.2) */
+    case SERIAL_CMD_NODES: {
+        /* Список узлов: соседи и mesh раздельно (SERIAL_API §4.2) */
         char json[1024];
         size_t off = snprintf(json, sizeof(json), "{\"t\":\"nodes\",\"list\":[");
         for (int i = 0; i < NodeTable::kCapacity; i++) {
             const NodeEntry* e = g_nodes.at(i);
             if (!e) continue;
             char name_esc[64];
-            ble_gateway_json_escape(e->name, name_esc, sizeof(name_esc));
+            serial_gateway_json_escape(e->name, name_esc, sizeof(name_esc));
             off += snprintf(&json[off], sizeof(json) - off,
                 "%s{\"id\":%u,\"name\":\"%s\",\"neighbor\":%s,"
                 "\"online\":%s,\"rssi\":%d,\"last_seen_ms\":%u}",
@@ -381,18 +400,18 @@ static void onBleCmd(const BleCommand& cmd) {
         sendJson(json);
         break;
     }
-    case BLE_CMD_PING: {
+    case SERIAL_CMD_PING: {
         char json[64];
         snprintf(json, sizeof(json), "{\"t\":\"pong\",\"id\":%u}",
                  (unsigned)cmd.ping_id);
         sendJson(json);
         break;
     }
-    case BLE_CMD_GET_NAME: {
+    case SERIAL_CMD_GET_NAME: {
         char json[128];
         if (g_name_assigned) {
             char name_esc[64];
-            ble_gateway_json_escape(g_name, name_esc, sizeof(name_esc));
+            serial_gateway_json_escape(g_name, name_esc, sizeof(name_esc));
             snprintf(json, sizeof(json),
                      "{\"t\":\"name\",\"name\":\"%s\",\"assigned\":true}", name_esc);
         } else {
@@ -402,7 +421,7 @@ static void onBleCmd(const BleCommand& cmd) {
         sendJson(json);
         break;
     }
-    case BLE_CMD_SET_NAME: {
+    case SERIAL_CMD_SET_NAME: {
         if (strlen(cmd.name) > MESH_NAME_LIMIT) {
             sendJson("{\"t\":\"err\",\"code\":\"name_too_long\"}");
             break;
@@ -410,28 +429,20 @@ static void onBleCmd(const BleCommand& cmd) {
         saveNameToNvs(cmd.name);
         char json[128];
         char name_esc[64];
-        ble_gateway_json_escape(g_name, name_esc, sizeof(name_esc));
+        serial_gateway_json_escape(g_name, name_esc, sizeof(name_esc));
         snprintf(json, sizeof(json),
                  "{\"t\":\"name\",\"name\":\"%s\",\"assigned\":true}", name_esc);
         sendJson(json);
         break;
     }
-    case BLE_CMD_CLEAR_NAME: {
-        g_name[0] = 0;
-        g_name_assigned = false;
+    case SERIAL_CMD_CLEAR_NAME: {
+        clearNameInNvs();
         sendJson("{\"t\":\"name\",\"name\":null,\"assigned\":false}");
         break;
     }
     default:
         break;
     }
-}
-
-static void onBleEvent(const char* json) {
-    /* Шлюз сообщает клиенту о готовности: {"t":"status","kind":"ready",
-     * "mtu":N} — приходит после подписки клиента на notify и после
-     * обмена MTU (BLE_API §4.1). Пересылаем как есть. */
-    sendJson(json);
 }
 
 /* ---- Колбэк ESP-NOW отправки ---- */
@@ -489,12 +500,8 @@ void setup() {
     }
     Serial.println("[espnow] init ok");
 
-    /* BLE-шлюз */
-    char dev_name[32];
-    snprintf(dev_name, sizeof(dev_name), "%s%04X", MESH_BLE_NAME_PREFIX, g_node_id);
-    if (!ble_gateway_init(dev_name, onBleCmd, onBleEvent)) {
-        Serial.println("[ble] init FAILED ( continuing without gateway )");
-    }
+    /* Serial-шлюз: ready уходит в порт (SERIAL_API §4.2) */
+    serial_gateway_init(g_node_id, g_session, onSerialCmd);
 
     /* Первый HELLO сразу + пометка пачки быстрого старта */
     sendHello();
@@ -537,7 +544,7 @@ void loop() {
         }
     }
 
-    ble_gateway_poll();
+    serial_gateway_poll();
 
     /* Мигание LED при ID_CONFLICT — [ПРОВЕРИТЬ] на железе */
     delay(1);   /* маленькая пауза, чтобы не занимать CPU на 100% */

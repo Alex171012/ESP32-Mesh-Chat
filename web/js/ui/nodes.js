@@ -22,7 +22,7 @@ var nodesUI = (function () {
 
   function nameOf(n) { return n.name || ("Узел " + hex(n.id)); }
 
-  /* ---- Переключатель получателя (BLE_API §7.1) ---- */
+  /* ---- Переключатель получателя (SERIAL_API §7.1) ---- */
   function renderTargets() {
     var nodes = state.S.nodes;
     dstSelect.innerHTML = "";

@@ -3,7 +3,7 @@
 var app = (function () {
   "use strict";
 
-  var transport = CONFIG.useMock ? mock : ble;
+  var transport = CONFIG.useMock ? mock : serial;
   window.transport = transport;
 
   var localSeq = 0;
@@ -46,7 +46,11 @@ var app = (function () {
   /* ================= Статусы сообщений ================= */
 
   function handleStatus(st) {
-    if (st.kind === "ready") { statusUI.setMtu(st.mtu); return; }
+    if (st.kind === "ready") {
+      if (st.port != null) statusUI.setPort(st.port);
+      if (st.node != null) statusUI.renderSelf();
+      return;
+    }
     if (st.kind === "tick") { statusUI.tickUptime(); return; }
     if (st.kind === "pong") return;
 
@@ -172,7 +176,8 @@ var app = (function () {
   /* ================= События транспорта ================= */
 
   function bindTransport() {
-    transport.on("ble", function (ev) {
+    /* serial шлет 'link', заглушка (mock) — 'ble' по истории: слушаем оба */
+    function onLink(ev) {
       clearTimeout(reconnectTimer);
 
       if (ev.connecting) {
@@ -208,10 +213,14 @@ var app = (function () {
       } else {
         statusUI.setPing(null);
         if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
-        /* разрыв не по воле пользователя → автопереподключение (BLE_API §6.2) */
+        /* разрыв не по воле пользователя → автопереподключение (SERIAL_API §6.2).
+           Для serial повторный requestPort без жеста невозможен (SecurityError),
+           поэтому переподключение сработает только если порт уже выбирали. */
         if (wasConnected && ev.reason !== "user") scheduleReconnect();
       }
-    });
+    }
+    transport.on("link", onLink);
+    transport.on("ble", onLink);   /* mock-совместимость */
 
     transport.on("msg", function (m) {
       var msg = {};

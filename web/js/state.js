@@ -18,7 +18,8 @@ var state = (function () {
     messages: [],           /* лента */
     stats: { sent: 0, delivered: 0, failed: 0 },
 
-    ble: { ping: null, mtu: null, since: null }
+    ble: { ping: null, mtu: null, since: null },
+    link: { ping: null, port: null, since: null }
   };
 
   var subs = {};            /* event -> [cb] */
@@ -42,13 +43,15 @@ var state = (function () {
     S.connected = v;
     S.connecting = false;
     if (v && gateway != null) S.gateway = gateway;
-    if (!v) S.ble.since = null;
+    if (!v) { S.ble.since = null; S.link.since = null; }
     emit("ble", { connected: v, gateway: S.gateway });
+    emit("link", { connected: v, gateway: S.gateway });
   }
 
   function setConnecting(v) {
     S.connecting = v;
     emit("ble", { connected: false, connecting: v, gateway: S.gateway });
+    emit("link", { connected: false, connecting: v, gateway: S.gateway });
   }
 
   function setNodes(list) {

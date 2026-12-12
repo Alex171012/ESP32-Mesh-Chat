@@ -29,17 +29,11 @@
  * потребовать rgbLedWrite() вместо digitalWrite(). */
 #define MESH_LED_PIN            8
 
-/* BLE GATT (BLE_API §2) */
-#define MESH_BLE_NAME_PREFIX    "MeshGate-"
-#define MESH_SERVICE_UUID       "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
-#define MESH_RX_UUID            "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
-#define MESH_TX_UUID            "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
+/* Serial-линк (SERIAL_API §2–3) */
+#define MESH_SERIAL_BAUD        115200
+#define MESH_SERIAL_LINE_MAX    512
 
-/* Кадрирование (BLE_API §3) */
-#define MESH_FRAME_SOF          0x7E
-#define MESH_FRAME_MAX          4096
-
-/* Лимиты (BLE_API §3.2, §4.1) */
+/* Лимиты (SERIAL_API §3.2, §4.1) */
 #define MESH_TEXT_LIMIT         179
 #define MESH_NAME_LIMIT         24
 

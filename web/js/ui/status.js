@@ -1,4 +1,4 @@
-/* status.js — состояние BLE, счётчик байт, ошибки, имя узла */
+/* status.js — состояние линка, счётчик байт, ошибки, имя узла */
 
 var statusUI = (function () {
   "use strict";
@@ -114,14 +114,15 @@ var statusUI = (function () {
     if (c) {
       var gw = state.S.gateway;
       subEl.textContent = "шлюз " + route.hex(gw) +
-        (state.S.gatewayName ? " · " + state.S.gatewayName : "");
-      connectBtn.textContent = "Отключиться";
+        (state.S.gatewayName ? " · " + state.S.gatewayName : "") +
+        (state.S.link && state.S.link.port ? " · " + state.S.link.port : "");
+      connectBtn.textContent = "Отключить USB";
       connectBtn.className = "btn btn-accent-quiet";
       statsBlock.hidden = false;
       if (!uptimeStart) uptimeStart = Date.now();
     } else {
-      subEl.textContent = connecting ? "ищем шлюз…" : "шлюз не подключён";
-      connectBtn.textContent = "Подключиться";
+      subEl.textContent = connecting ? "открываем порт…" : "USB не подключён";
+      connectBtn.textContent = "Подключить по USB";
       connectBtn.className = "btn btn-primary";
       statsBlock.hidden = true;
       uptimeStart = null;
@@ -152,7 +153,13 @@ var statusUI = (function () {
   }
 
   function setMtu(v) {
+    /* совместимость с mock: показываем как порт */
+    setPort(v != null ? String(v) : null);
+  }
+
+  function setPort(v) {
     if (mtuEl) mtuEl.textContent = v != null ? v : "—";
+    if (state && state.S && state.S.link) state.S.link.port = v;
   }
 
   function tickUptime() {
@@ -165,9 +172,12 @@ var statusUI = (function () {
   /* ---- Ошибки человеческим языком ---- */
   var ERR_TEXT = {
     busy: "Узел занят другим подключением",
+    port_busy: "Порт занят — закройте монитор/другую вкладку",
     text_too_long: "Сообщение слишком длинное",
     name_too_long: "Имя слишком длинное (не более 24 байт)",
-    not_implemented: "Реальный BLE пока недоступен"
+    not_connected: "Нет подключения к шлюзу",
+    no_web_serial: "Web Serial недоступен (нужен Chrome/Edge и http://localhost)",
+    not_implemented: "Транспорт недоступен"
   };
 
   function showErr(code, msg) {
@@ -198,6 +208,7 @@ var statusUI = (function () {
     updateCounter: updateCounter,
     setPing: setPing,
     setMtu: setMtu,
+    setPort: setPort,
     tickUptime: tickUptime,
     showErr: showErr
   };

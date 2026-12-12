@@ -1,4 +1,4 @@
-/* mock.js — заглушка транспорта (BLE_API §5, WEB_CLIENT_PLAN §4)
+/* mock.js — заглушка транспорта (SERIAL_API §5, WEB_CLIENT_PLAN §4)
  * Воспроизводит сценарий демонстрации: 3 узла, задержки, потери,
  * маршрут 1 → 2 → 3, статусы accepted→sent→delivered/failed,
  * периодические HELLO и уход узла 3 в offline.
@@ -100,10 +100,12 @@ var mock = (function () {
   function connect() {
     clearTimers();
     fire("ble", { connected: false, connecting: true, gateway: GATEWAY_ID });
+    fire("link", { connected: false, connecting: true, gateway: GATEWAY_ID });
 
     later(260, function () {
       state.setSelf(GATEWAY_ID, SELF_SESSION);
       fire("ble", { connected: true, gateway: GATEWAY_ID, mtu: 247 });
+      fire("link", { connected: true, gateway: GATEWAY_ID, port: "mock" });
 
       /* тик для счётчиков */
       tick = setInterval(function () {
@@ -143,6 +145,7 @@ var mock = (function () {
   function disconnect(reason) {
     clearTimers();
     fire("ble", { connected: false, gateway: GATEWAY_ID, reason: reason || "user" });
+    fire("link", { connected: false, gateway: GATEWAY_ID, reason: reason || "user" });
   }
 
   function send(cmd) {
