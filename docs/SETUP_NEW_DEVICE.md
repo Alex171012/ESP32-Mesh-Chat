@@ -14,8 +14,8 @@
 | Что | Зачем |
 |---|---|
 | Git | забрать код из репозитория |
-| **Chrome или Edge** (Chromium) | Web Bluetooth работает только в них |
-| Bluetooth-адаптер на компьютере | связь с платой |
+| **Chrome или Edge** (Chromium, десктоп) | Web Serial работает только в них |
+| USB data-кабель | связь с платой (charge-only не подойдет) |
 | **Python 3.8+** (любой настоящий) | PlatformIO + сервер для клиента |
 | MinGW g++ — только для нативных тестов mesh-ядра | `pio test` |
 | 1–3 платы **ESP32-C3** (esp32-c3-devkitm-1) | узлы mesh |
@@ -53,8 +53,8 @@ $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Env
 $env:PYTHONIOENCODING = "utf-8"   # иначе UnicodeEncodeError на русской локали
 ```
 
-Зависимости прошивки (NimBLE и др.) подтянутся автоматически при
-первой сборке. Для нативных тестов нужен g++ в PATH:
+Зависимости прошивки подтянутся автоматически при первой сборке
+(BT-стек удален, NimBLE больше не нужен). Для нативных тестов нужен g++ в PATH:
 `winget install BrechtSanders.WinLibs.POSIX.UCRT`.
 
 ## 3. Собрать и прогнать тесты (без железа)
@@ -99,8 +99,8 @@ Set-Location firmware
 [boot] ESP32-C3 Mesh Chat
 [node] id=0xXXXX session=0xYYYY
 [espnow] init ok
-[BLE] gateway started as MeshGate-XXXX
-[BLE] advertising: OK
+[serial] ready node=0xXXXX
+{"t":"ready","node":12345,"session":6789}
 ```
 
 Ловушки:
@@ -133,9 +133,9 @@ python -m http.server 5500 --directory web
 
 ## 6. Первое подключение
 
-1. Кнопка «Подключить» → в диалоге Chrome выбрать `MeshGate-XXXX`.
-2. Подключение, MTU до 256, автоматический ping — RTT порядка
-   100–200 мс, показывается сразу.
+1. Кнопка «Подключить по USB» → в диалоге Chrome выбрать COM-порт платы.
+2. Подключение, `ready`, автоматический ping — RTT единицы–десятки мс,
+   показывается сразу.
 3. **Первый запуск:** приложение спросит имя узла (до 24 байт,
    русские буквы — по 2 байта). Ограничение текущей версии: имя живёт
    до перезагрузки платы, сохранение в NVS ещё в планах.
@@ -144,16 +144,14 @@ python -m http.server 5500 --directory web
    некому прийти. С двумя и более платами — `delivered` с маршрутом
    и числом прыжков.
 
-## 7. Ограничения Web Bluetooth
+## 7. Ограничения Web Serial
 
-- Только браузеры на Chromium (Chrome, Edge). Firefox/Safari — нет.
+- Только браузеры на Chromium (Chrome, Edge) на десктопе. Firefox/Safari/Chrome-Android — нет.
 - Нужен secure context: `http://localhost` подходит, `file://` — нет.
-- Открыть клиент **с телефона по `http://<IP-адрес>` не выйдет**:
-  BLE заблокируют как небезопасный контекст. Либо запускать на самом
-  устройстве через localhost, либо поднимать HTTPS.
-- Chrome запоминает выбранное устройство. Если плата перепрошита и
-  начала рекламироваться под другим именем/ID — повторно выбрать её
-  через «Подключить».
+- Порт один: клиент, монитор и прошивка не держат его одновременно.
+  Перед `upload`/`monitor` закрыть порт в клиенте.
+- Chrome запоминает разрешенный порт. Если плата перепрошита —
+  выбрать порт заново через «Подключить по USB».
 
 ## 8. Частые проблемы
 
@@ -165,5 +163,5 @@ python -m http.server 5500 --directory web
 | Сборка `Not a PlatformIO project` | не в `firmware/` | `Set-Location firmware` |
 | Лог платы пуст | (уже настроено) CDC-флаги в `platformio.ini` | не убирать `-DARDUINO_USB_*` |
 | Порт занят / плата перезагружается | монитор держит COM; DTR/RTS | закрыть монитор — это норма для USB-CDC |
-| Нет диалога выбора устройства | не Chrome/Edge или `file://` | `http://localhost` + Chromium |
+| Нет диалога выбора порта | не Chrome/Edge, `file://` или charge-only кабель | `http://localhost` + Chromium + data-кабель |
 | Прошивка не начинается | порт занят другим процессом | закрыть всё, что держит COMx |

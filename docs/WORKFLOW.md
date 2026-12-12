@@ -206,10 +206,10 @@ $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Env
 
 | Этап | Документы |
 |---|---|
-| Клиент, интерфейс | `docs/WEB_CLIENT_PLAN.md`, `protocol/BLE_API.md` §4, §6–7 |
-| Клиент, протокол | `protocol/BLE_API.md` §3–4 |
+| Клиент, интерфейс | `docs/WEB_CLIENT_PLAN.md`, `protocol/SERIAL_API.md` §4, §6–7 |
+| Клиент, протокол | `protocol/SERIAL_API.md` §3–4 |
 | Прошивка, mesh | `protocol/MESH_PROTOCOL.md`, `docs/ARCHITECTURE.md` |
-| Прошивка, BLE | `protocol/BLE_API.md`, `docs/ARCHITECTURE.md` §5 |
+| Прошивка, serial | `protocol/SERIAL_API.md`, `docs/ARCHITECTURE.md` §5 |
 | Тесты | `docs/TEST_PLAN.md` |
 
 **Что сообщить в новом чате:** какое железо подключено (плата на COM?,
@@ -228,28 +228,27 @@ $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Env
 
 | Что | Состояние |
 |---|---|
-| Документы | готовы, статусы обновлены под код |
-| Контракт BLE | зафиксирован (`BLE_API.md` §6–7) |
+| Документы | готовы, serial-спеки в `serial-only` |
+| Контракт линка | зафиксирован (`SERIAL_API.md` §6–7, BLE в тэге `ble-baseline`) |
 | Протокол mesh | зафиксирован (`MESH_PROTOCOL.md` §7.1) |
-| Веб-клиент | ✅ **написан** (этапы 1–8); этап 9 (`ble.js`) ждёт железа |
-| Прошивка | ✅ **написана**; `mesh_core` + скелет `src/` |
+| Веб-клиент | ✅ этапы 1–8; этап 9 BLE в тэге; этап 10 serial ⬜ |
+| Прошивка | mesh_core ✅ + serial_gateway ⬜ (этап 10) |
 | Тесты L1/L2 | ✅ **29/29 PASSED** (`pio test -e native_*`) |
 | Сборка esp32c3 | ✅ SUCCESS (RAM 15%, flash 90%) |
 | Плата | 1 подключена (COM5, `node_id=0xE808`), прошита, работает |
 | Остальные платы | 2 не подключены |
 | Прошивка плат | выполнялась (H1), дальше — по согласованию |
 
-**Следующий шаг:** **H2** — подключение клиента к BLE-шлюзу из Chrome
-(`MeshGate-E808`), обмен `ping`/`pong`, замер MTU. Инструкция —
-`docs/INSTRUCTIONS.md`.
+**Следующий шаг:** **H2s / этап 10** — serial-шлюз по USB
+(`SERIAL_API.md`), `serial.js` + `serial_gateway.*`.
+Инструкция — `docs/INSTRUCTIONS.md`.
 
 **Важные особенности запуска (проверено на железе):**
 
 - **`Serial` идёт в USB-JTAG, а не в UART0.** В `platformio.ini` задано
   `-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1`. Без этого логи
   платы не видны (ROM пишет в USB, Arduino `Serial` — в UART0 GPIO20/21).
-- **NimBLE 2.x обязателен.** `NimBLE-Arduino@1.4.x` падает на
-  Arduino-ядре 3.3.12 (ESP-IDF 5.4) паникой `Instruction access fault`
-  до `setup()`. Стоит `^2.3.0` (реально 2.5.2).
-- **`sdkconfig.defaults`** фиксирует `CONFIG_BT_NIMBLE_ENABLED=y`,
-  Bluedroid выключен — иначе возможен конфликт стеков.
+- **NimBLE удален в `serial-only`.** Строки ниже — история BLE
+  (тэг `ble-baseline`), при реализации этапа 10 удалить зависимость,
+  выключить BT и убрать `sdkconfig` BT-флаги:
+  ~~`NimBLE-Arduino@^2.3.0`, `CONFIG_BT_NIMBLE_ENABLED=y`~~.

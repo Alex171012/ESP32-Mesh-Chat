@@ -1,6 +1,6 @@
 @echo off
 rem Локальный сервер для веб-клиента.
-rem Web Bluetooth требует secure context: file:// не подходит (BLE_API.md §1).
+rem Web Serial требует secure context: file:// не подходит (SERIAL_API.md §1).
 rem
 rem Системного python НЕТ (python в PATH — заглушка Microsoft Store).
 rem Используем bundled Python из DSH-runtime. Если его нет — варианты ниже.

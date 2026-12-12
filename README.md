@@ -2,20 +2,18 @@
 
 Текстовая чат-сеть на трёх платах **ESP32-C3 SuperMini** без интернета,
 Wi-Fi-роутера и сотовой связи. Связь между платами — **ESP-NOW**, связь
-телефона или ноутбука с платой — **Bluetooth Low Energy**. Все платы
-прошиты одной и той же прошивкой; та, к которой подключён клиент, временно
+компьютера с платой — **USB (Web Serial)**. Все платы прошиты одной и
+той же прошивкой; та, к которой подключён клиент по USB, временно
 работает как шлюз.
 
-Клиент — веб-приложение, открываемое в Chromium (Windows/Linux/macOS/Android).
-Это статические HTML/CSS/JS: сборка не нужна, но для реального BLE
-требуется локальный сервер (`http://localhost`), потому что `file://`
-не является защищённым контекстом.
+Клиент — веб-приложение, открываемое в Chromium (Windows/Linux/macOS).
+Это статические HTML/CSS/JS: сборка не нужна, но нужен локальный сервер
+(`http://localhost`), потому что `file://` не является защищённым контекстом.
 
-> **Статус:** реализация начата. Веб-клиент (этапы 1–8) и каркас
-> прошивки написаны, тесты L1/L2 зелёные (29/29). Плата прошита и работает
-> (H1 завершён). Числовые параметры протокола помечены `[ПРОВЕРИТЬ]` и
-> требуют проверки на реальных платах.
-> **Следующий шаг:** H2 — подключение клиента к BLE-шлюзу из Chrome.
+> **Статус (ветка `serial-only`):** BLE удален (история в тэге `ble-baseline`).
+> Веб-клиент (этапы 1–8) на заглушке, `mesh_core` 29/29, serial-шлюз и
+> `serial.js` — следующие (этап 10 / H2s). Причина: одно радио C3 —
+> BLE+ESP-NOW конфликтуют, провод снимает риск для защиты.
 
 ---
 
@@ -25,7 +23,7 @@ Wi-Fi-роутера и сотовой связи. Связь между пла�
 |---|---|
 | [PROJECT_PLAN](ESP32_C3_Mesh_Chat_Project_Plan.md) | Основной план: цели, этапы, критерии готовности, риски |
 | [MESH_PROTOCOL](protocol/MESH_PROTOCOL.md) | Формат пакетов, ID, TTL, дедупликация, маршрут, ACK |
-| [BLE_API](protocol/BLE_API.md) | GATT-профиль, кадрирование, формат сообщений, правила поведения |
+| [SERIAL_API](protocol/SERIAL_API.md) | USB-строки JSON, `ready`, правила поведения |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Схема, границы модулей, потоки данных |
 | [TEST_PLAN](docs/TEST_PLAN.md) | Три уровня проверок, критерии готовности |
 | [WEB_CLIENT_PLAN](docs/WEB_CLIENT_PLAN.md) | План клиента: структура, этапы, ограничения платформ |
@@ -44,16 +42,16 @@ Project_ESPchat/
 │   ├── platformio.ini        ← окружения: native (тесты) + esp32c3 (прошивка)
 │   ├── sdkconfig.defaults    ← фиксация NimBLE (без Bluedroid)
 │   ├── lib/mesh_core/        ← логика БЕЗ Arduino и ESP-IDF (packet, relay, …)
-│   ├── src/                  ← main, ble_gateway, espnow_link, config
+│   ├── src/                  ← main, serial_gateway (предстоит), espnow_link, config
 │   └── test/                 ← test_packet, test_relay, test_nodes, test_sim
 ├── web/
 │   ├── index.html
 │   ├── css/                  ← base, layout, components
 │   ├── js/
 │   │   ├── ui/               ← chat, nodes, route, status
-│   │   └── transport/        ← ble.js (заглушка) и mock.js
+│   │   └── transport/        ← serial.js (предстоит) и mock.js
 │   └── serve.cmd             ← локальный сервер (см. docs/INSTRUCTIONS.md §5.1)
-├── protocol/                 ← BLE_API, MESH_PROTOCOL
+├── protocol/                 ← SERIAL_API, MESH_PROTOCOL
 ├── docs/                     ← WORKFLOW, TEST_PLAN, ARCHITECTURE, WEB_CLIENT_PLAN
 │   └── stages/               ← client-01…08 (самодостаточные задания)
 ├── ESP32_C3_Mesh_Chat_Project_Plan.md
@@ -149,17 +147,17 @@ $env:PYTHONIOENCODING = "utf-8"
 3. ✅ Скелет прошивки и `platformio.ini`.
 4. ✅ `mesh_core` реализован и покрыт тестами — **29/29 PASSED**.
 5. ✅ Сценарий 1→2→3 проверен в симуляторе (`test_sim`).
-6. ✅ H1: плата прошита, Serial работает, `espnow` + `ble` поднимаются.
+6. ✅ H1: плата прошита, Serial работает, `espnow` поднимается
+   (BLE-история в тэге `ble-baseline`).
 
-Дальше:
+Дальше (ветка `serial-only`):
 
-7. ⏳ **H2** — подключение клиента к BLE-шлюзу из Chrome (сейчас).
-8. Две платы: ESP-NOW, затем сосуществование BLE + ESP-NOW (самый рискованный шаг).
+7. ⬜ **H2s** — serial-шлюз по USB + `serial.js` (этап 10).
+8. Две платы: ESP-NOW вживую (риск coexistence снят — USB не трогает радио).
 9. Три платы: демонстрация 1→2→3 (H3).
-10. Этап 9 клиента — реальный `ble.js`.
 
 Клиент и прошивка независимы: связаны только контрактом
-[BLE_API](protocol/BLE_API.md). Подробнее —
+[SERIAL_API](protocol/SERIAL_API.md). Подробнее —
 [WEB_CLIENT_PLAN](docs/WEB_CLIENT_PLAN.md) §8,
 [TEST_PLAN](docs/TEST_PLAN.md).
 
@@ -190,11 +188,11 @@ $env:PYTHONIOENCODING = "utf-8"
 - **Имя привязано к плате, не к приложению.** Пересел на другой
   компьютер — имя то же. Личность живёт в устройстве.
 - **Без фрагментации в v1.** Клиент ограничивает ввод 179 байтами и
-  показывает счётчик. Подробнее — [BLE_API](protocol/BLE_API.md) §3.2.
+  показывает счётчик. Подробнее — [SERIAL_API](protocol/SERIAL_API.md) §3.2.
 - **Гибридная адресация.** По умолчанию «всем», плюс выбор конкретного
   узла. Групп в v1 нет: членство хранить негде.
-- **Клиент — веб.** Закрывает Windows, Linux и Android; iOS не требуется,
-  а Flutter добавлял бы только его.
+- **Клиент — веб.** Закрывает Windows, Linux, macOS по USB; iOS/Android-веб
+  не требуются,провод снимает single-radio риск C3.
 
 ---
 
@@ -202,22 +200,20 @@ $env:PYTHONIOENCODING = "utf-8"
 
 | Браузер | Статус |
 |---|---|
-| Chrome/Edge, Windows | ✅ Работает |
-| Chrome, Linux | ⚠️ Нужен флаг `#enable-experimental-web-platform-features` |
-| Chrome, macOS | ❓ `[ПРОВЕРИТЬ]` — не подтверждено, проверка на Mac |
-| Chrome, Android | ✅ Работает, отладка сложнее |
-| Safari / iOS | ❌ Web Bluetooth отсутствует |
-| Firefox | ❌ Web Bluetooth отсутствует |
+| Chrome/Edge, Windows | ✅ Работает (Web Serial) |
+| Chrome, Linux | ✅ Работает (нужна группа `dialout`) |
+| Chrome, macOS | ❓ `[ПРОВЕРИТЬ]` — проверить на Mac |
+| Chrome, Android | ❌ Web Serial отсутствует |
+| Safari / iOS | ❌ Web Serial отсутствует |
+| Firefox | ❌ Web Serial отсутствует |
 
-Web Bluetooth требует защищённого контекста: `file://` не подходит,
+Web Serial требует защищённого контекста: `file://` не подходит,
 открытие `index.html` двойным кликом не заработает. Нужен
 `http://localhost` или HTTPS.
 
-**Для Android это важнее, чем кажется:** телефон не может открыть
-`localhost` компьютера. Нужен либо адрес машины в локальной сети, либо
-HTTPS-туннель. При этом `http://` по IP-адресу **не** считается
-защищённым контекстом, поэтому нужен HTTPS.
+Порт один на всех: перед прошивкой/монитором закрыть его в клиенте
+(иначе «порт занят»). Нужен data-кабель.
 
 Подключение требует клика пользователя — автоподключение при загрузке
-страницы невозможно. Подробнее — в [BLE_API](protocol/BLE_API.md) §1
+страницы невозможно. Подробнее — в [SERIAL_API](protocol/SERIAL_API.md) §1
 и [WEB_CLIENT_PLAN](docs/WEB_CLIENT_PLAN.md) §2.

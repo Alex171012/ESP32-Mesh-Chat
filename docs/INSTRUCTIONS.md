@@ -3,9 +3,9 @@
 Практическая инструкция по текущему состоянию проекта. Для теории —
 `README.md` и `docs/WORKFLOW.md`; для этапов — `docs/stages/README.md`.
 
-> **Сейчас:** клиент (этапы 1–8) и прошивка написаны, тесты 29/29,
-> плата прошита и работает (H1). **Следующий шаг — H2**: подключить
-> клиента к BLE-шлюзу из Chrome.
+> **Сейчас:** ветка `serial-only`. Клиент (этапы 1–8) готов, BLE-история
+> в тэге `ble-baseline`. **Следующий шаг — H2s**: serial-шлюз по USB
+> (`protocol/SERIAL_API.md`).
 
 ---
 
@@ -123,12 +123,15 @@ Set-Location "C:\Users\Aleksandr\Desktop\Project_ESPchat\firmware"
 
 ```text
 [boot] ESP32-C3 Mesh Chat
-[node] id=0xE808 session=0xNNNN
+[node] id=0xXXXX session=0xYYYY
 [espnow] init ok
-[BLE] gateway started as MeshGate-E808
+[serial] ready node=0xXXXX
+{"t":"ready","node":59144,"session":4660}
 ```
 
 Потом каждые 10 с узел шлёт `HELLO` (в лог ничего не пишет).
+Строка `{"t":"ready",...}` — это уже JSON для клиента (SERIAL_API §4.2),
+ее обязан игнорить/парсить фильтр `{`.
 
 **Куда смотреть:**
 - `setup()` — `firmware/src/main.cpp` (~строка 410)
@@ -147,12 +150,12 @@ Set-Location "C:\Users\Aleksandr\Desktop\Project_ESPchat\firmware"
 
 ---
 
-## 5. Веб-клиент (H2 — следующий шаг)
+## 5. Веб-клиент (H2s — следующий шаг)
 
 ### 5.1. Запуск сервера
 
-Web Bluetooth требует **защищённого контекста** — `file://` не годится
-(`BLE_API.md` §1). Нужен `http://localhost`.
+Web Serial требует **защищённого контекста** — `file://` не годится
+(`SERIAL_API.md` §1). Нужен `http://localhost`.
 
 **Системного Python нет.** Использовать bundled Python из DSH-runtime:
 
@@ -171,45 +174,41 @@ Web Bluetooth требует **защищённого контекста** — `
 
 ### 5.2. Открыть клиент
 
-В **Chrome/Edge** (не Firefox/Safari — нет Web Bluetooth):
+В **Chrome/Edge** (не Firefox/Safari — нет Web Serial):
 
 - `http://localhost:5500/` — **заглушка** (`mock.js`): три узла, потери,
   маршрут. Работает **без платы**, для проверки интерфейса.
-- `http://localhost:5500/?mock=0` — **реальный BLE** (`ble.js`).
-  ⏳ Этап 9 не написан — сейчас `ble.js` — заглушка, выдаст ошибку
-  `not_implemented`. **Это и есть содержимое этапа 9.**
+- `http://localhost:5500/?mock=0` — **реальный serial** (`serial.js`,
+  предстоит написать — этап 10). Сейчас выдаст ошибку
+  `not_implemented`, пока этап не закрыт.
 - `http://localhost:5500/?demo=1` — демо-режим: лента наполнена примерами.
 - `http://localhost:5500/?diag=1` — подсветка рамками (отладка адаптива).
 
-### 5.3. Что проверяем на H2 (одна плата, BLE)
+### 5.3. Что проверяем на H2s (одна плата, USB)
 
-Согласно `docs/TEST_PLAN.md` §4, шаг 1:
+1. В Serial видно `[serial] ready` + строка `{"t":"ready",...}`.
+2. В Chrome → `?mock=0` → кнопка «Подключить по USB» (жест пользователя —
+   автоподключение невозможно, `SERIAL_API.md` §1).
+3. В диалоге выбрать COM-порт платы (USB VID:PID `303A:1001`).
+4. Обмен `ping`/`pong` (ожидаемо единицы–десятки мс).
+5. Логи платы (`[boot]`, `[node]`, ...) не ломают парсер — фильтр `{`.
+6. ESP-NOW в проверке не участвует — других плат нет.
 
-1. На плате идёт реклама `MeshGate-E808` (лог `[BLE] gateway started`).
-2. В Chrome → `?mock=0` → кнопка «Подключиться» (это жест пользователя —
-   автоподключение невозможно, `BLE_API.md` §1).
-3. В диалоге Web Bluetooth выбрать **`MeshGate-E808`**.
-4. Обмен `ping`/`pong` (клиент шлёт каждые 5 с, см. `web/js/app.js`).
-5. Замерить реальный **MTU** — в панели «Узел и подключение» (`[ПРОВЕРИТЬ]`
-   в `BLE_API.md` §3.1: обычно 247, иногда 517).
-6. Проверить, что **ESP-NOW не участвует** — других плат нет.
+**Куда смотреть (после реализации этапа 10):**
+- статус линка — `web/js/ui/status.js` → `renderConnection`
+- пинг/порт — блок «Пинг / Порт / Время сессии»
+- команды клиента → шлюза — `web/js/app.js`
+- приём на плате — `firmware/src/serial_gateway.cpp` (построчный парсер
+  до `\n`), отправка — `serial_gateway_send_json`
 
-**Куда смотреть:**
-- статус BLE — панель справа (`web/js/ui/status.js` → `renderConnection`)
-- пинг/MTU — блок «Пинг / MTU / Время сессии» (`status.js` → `setPing/setMtu`)
-- команды клиента → шлюза — `web/js/app.js` (`sendTransport`, `transport.on`)
-- приём на плате — `firmware/src/ble_gateway.cpp` (`feedBytes`,
-  `processCompleteFrame`), отправка — `ble_gateway_send_json`
-- **но**: `transport/ble.js` сейчас заглушка. H2 по-настоящему начнётся,
-  когда напишем этап 9 (реальный Web Bluetooth в `ble.js`)
-
-**Порядок H2 с учётом этого:**
-1. Убедиться, что плата рекламит (`MeshGate-E808` видна в `bluetooth.low
-   energy` сканере или в Chrome).
-2. Написать этап 9 — реальный `ble.js` (Web Bluetooth: `requestDevice`,
-   GATT-подключение, кадрирование `protocol.js`, `ping/pong`).
-3. Подключиться, замерить MTU, проверить `ping/pong`.
-4. Закоммитить этап 9 + создать `docs/stages/client-09-ble.md`.
+**Порядок H2s:**
+1. Написать этап 10 — реальный `serial.js` (Web Serial: `requestPort`,
+   115200 8N1, построчный `protocol.js`, `ping/pong`, обработка
+   `connect`/`disconnect` без автооткрытия чужого порта).
+2. Написать `serial_gateway.*` (парсер `\n`, фильтр `{`, `ready` при старте).
+3. Удалить NimBLE из `platformio.ini`/`sdkconfig.defaults`, выключить BT.
+4. Подключиться, проверить `ready` + `ping/pong` + `nodes` + `get_name`.
+5. Закоммитить + создать `docs/stages/client-10-serial.md`.
 
 ---
 
@@ -254,7 +253,7 @@ git push origin main
 
 | # | Что | Зависит от | Статус |
 |---|---|---|---|
-| 1 | **H2**: реальный `ble.js` + подключение к `MeshGate-E808` | плата 1 | ⏳ **сейчас** |
+| 1 | **H2s**: реальный `serial.js` + `serial_gateway` по USB | плата 1 | ⬜ **сейчас** |
 | 2 | ESP-NOW вживую: прямая передача, RSSI | плата 2 | ⬜ |
 | 3 | BLE + ESP-NOW одновременно (самый рискованный) | плата 2 | ⬜ |
 | 4 | H3: демо 1→2→3, показ маршрута | плата 3 | ⬜ |
@@ -278,6 +277,7 @@ git push origin main
 | `Not a PlatformIO project` | не в `firmware/` | `Set-Location firmware` |
 | `multiple definition of main` | все тесты в одном env | использовать 4 env по отдельности |
 | Логи платы пустые | Serial в UART0 | `-DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1` |
-| `web bluetooth` не виден | `file://` или не Chrome | `http://localhost` + Chrome |
+| `serial` не предлагает порт | `file://` или не Chrome / кабель charge-only | `http://localhost` + Chrome + data-кабель |
+| Порт занят | клиент/монитор держит COM | закрыть порт в клиенте и `device monitor` |
 | Пуш падает `Win32 error 5` | нет полного доступа DSH | `WORKFLOW.md` §3.3 |
 | Плата не прошивается | монитор держит порт | закрыть `device monitor` |
