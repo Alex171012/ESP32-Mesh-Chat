@@ -32,6 +32,9 @@ var serial = (function () {
 
   /* ---- Состояние подключения ---- */
   var port = null;            /* SerialPort — переживает переоткрытие */
+  var filterlessRetry = false; /* после пустого диалога с фильтром 303A:
+                                  следующий клик показываем все COM-порты
+                                  (планшет/нестандартный VID) */
   var reader = null;
   var writer = null;
   var connected = false;
@@ -218,9 +221,13 @@ var serial = (function () {
       fire("link", { connecting: true });
       L.log("connect", "запрашиваю выбор COM-порта (фильтр 303A)");
       var filters = [];
+      var hadFilter = false;
       try {
-        if (CONFIG.SERIAL_VENDOR_ID) filters = [{ usbVendorId: CONFIG.SERIAL_VENDOR_ID }];
-      } catch (e) { filters = []; }
+        if (!filterlessRetry && CONFIG.SERIAL_VENDOR_ID) {
+          filters = [{ usbVendorId: CONFIG.SERIAL_VENDOR_ID }];
+          hadFilter = true;
+        }
+      } catch (e) { filters = []; hadFilter = false; }
       navigator.serial.requestPort({ filters: filters }).then(function (p) {
         port = p;
         try { portLabel = "COM"; } catch (e) { portLabel = null; }
@@ -228,7 +235,17 @@ var serial = (function () {
         return doOpen();
       }).catch(function (e) {
         if (e && e.name === "NotFoundError") {
-          L.log("connect", "диалог закрыт без выбора (NotFoundError)");
+          if (hadFilter) {
+            /* С фильтром 303A пусто: устройство может не enumerироваться
+             * под этим VID (планшет/хаб) или Windows не видит COM.
+             * Следующий клик «Подключить» покажет все порты без фильтра. */
+            filterlessRetry = true;
+            L.warn("connect", "с фильтром 303A пусто; повтор без фильтра следующим кликом");
+            err("no_filtered_port",
+                "Плат с USB VID 303A не видно. Нажмите «Подключить» ещё раз — покажем все COM-порты. Если и там пусто, проверьте в Диспетчере устройств, видит ли Windows COM-порт платы.");
+          } else {
+            L.log("connect", "диалог закрыт без выбора (NotFoundError)");
+          }
           fire("link", { connected: false, reason: "user" });
         } else if (e && e.name === "SecurityError") {
           /* requestPort вне жеста (например, автореконнект по таймеру) */

@@ -157,15 +157,18 @@ Set-Location "C:\Users\Aleksandr\Desktop\Project_ESPchat\firmware"
 Web Serial требует **защищённого контекста** — `file://` не годится
 (`SERIAL_API.md` §1). Нужен `http://localhost`.
 
-**Системного Python нет.** Использовать bundled Python из DSH-runtime:
+**Проще всего:** двойной клик по `start.cmd` в корне проекта — поднимет
+сервер и откроет клиент (`?mock=0`). Скрипт ищет Python в PATH
+(`py -3`, затем `python`); bundled Python из DSH-runtime — только запасной
+вариант для машин без Python в PATH. Вручную то же самое:
 
 ```powershell
-& "C:\Users\Aleksandr\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe" `
-    -m http.server 5500 --directory "C:\Users\Aleksandr\Desktop\Project_ESPchat\web"
+py -3 -m http.server 5500 --directory "C:\Users\Aleksandr\Desktop\Project_ESPchat\web"
+# или, если py нет: python -m http.server 5500 --directory "...\web"
 ```
 
-(Альтернатива — bundled Node: `…\node\bin\node.exe`, `http.server` тоже
-есть; Live Server в VS Code — тоже работает.)
+(Альтернатива — bundled Node с `http.server`; Live Server в VS Code —
+тоже работает.)
 
 Проверка: `http://localhost:5500/` → 200, title «Mesh Chat».
 
@@ -179,8 +182,9 @@ Web Serial требует **защищённого контекста** — `fil
 - `http://localhost:5500/` — **заглушка** (`mock.js`): три узла, потери,
   маршрут. Работает **без платы**, для проверки интерфейса.
 - `http://localhost:5500/?mock=0` — **реальный serial** (`serial.js`,
-  предстоит написать — этап 10). Сейчас выдаст ошибку
-  `not_implemented`, пока этап не закрыт.
+  этап 10 реализован): подключение к платам по USB (COM), выбор порта в
+  диалоге Web Serial. Диалог сначала фильтрует VID 303A; если пусто —
+  повторный клик «Подключить» покажет все COM-порты.
 - `http://localhost:5500/?demo=1` — демо-режим: лента наполнена примерами.
 - `http://localhost:5500/?diag=1` — подсветка рамками (отладка адаптива).
 
