@@ -11,12 +11,13 @@
 /* Команды, пришедшие от клиента (разобранные JSON) */
 enum SerialCmdType : uint8_t {
     SERIAL_CMD_NONE = 0,
-    SERIAL_CMD_SEND,       /* dst, text, ack */
+    SERIAL_CMD_SEND,       /* dst, text, ack, cid */
     SERIAL_CMD_NODES,
     SERIAL_CMD_PING,       /* id */
     SERIAL_CMD_GET_NAME,
     SERIAL_CMD_SET_NAME,   /* name */
-    SERIAL_CMD_CLEAR_NAME
+    SERIAL_CMD_CLEAR_NAME,
+    SERIAL_CMD_HELLO       /* {"t":"hello"} / {"t":"get_info"} → повторный ready */
 };
 
 struct SerialCommand {
@@ -26,6 +27,7 @@ struct SerialCommand {
     char       name[25];
     uint32_t   ping_id;
     bool       ack;
+    char       cid[40];    /* корреляционный id клиента (Review P1-4), "" = нет */
 };
 
 /* Колбэки, которые main.cpp подключает к своей логике */
@@ -39,6 +41,10 @@ bool serial_gateway_init(uint16_t node_id, uint16_t session,
 /* Клиент считается подключенным всегда: USB-держатель один (ОС),
  * JSON уходит и в монитор — фильтр '{' на принимающей стороне. */
 bool serial_gateway_connected();
+
+/* Повторно отправить {"t":"ready",...} — для запроса идентификации
+ * при открытии порта без перезагрузки (Review P2-7). */
+void serial_gateway_send_ready();
 
 /* Отправить JSON клиенту: одна строка + '\n' */
 void serial_gateway_send_json(const char* json);

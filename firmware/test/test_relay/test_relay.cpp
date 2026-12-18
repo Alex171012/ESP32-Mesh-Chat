@@ -201,6 +201,52 @@ static void test_msg_id_boundaries(void) {
     TEST_ASSERT_TRUE(unpackMsgId(buf) == makeMsgId(0xFFFF, 0xFFFF, 0xFFFFFFFF));
 }
 
+static Packet makeHello(uint16_t src, uint16_t dst) {
+    Packet p;
+    memset(&p, 0, sizeof(p));
+    p.hdr.version = kVersion;
+    p.hdr.type = TYPE_HELLO;
+    p.hdr.ttl = 1;
+    p.hdr.dst = dst;
+    p.hdr.src = src;
+    p.hdr.session = 7;
+    p.hdr.seq = 42;
+    p.body.hello.name_len = 1;
+    p.body.hello.name[0] = 'n';
+    p.body.hello.neighbor_count = 0;
+    return p;
+}
+
+/* Review P1-2: HELLO с dst=0x0000 — локальный, без ретрансляции */
+static void test_hello_no_relay_broadcast(void) {
+    DedupCache dc;
+    Packet p = makeHello(0x0001, 0x0000);
+    Packet out;
+    RelayContext ctx = { 0x0002, &dc, 1000 };
+    TEST_ASSERT_EQUAL_UINT8(DEC_LOCAL, evaluate(p, ctx, out));
+    TEST_ASSERT_FALSE(prepareRelay(out, 0x0002));
+}
+
+/* Review P1-2: старый HELLO с dst=0xFFFF тоже не уходит дальше */
+static void test_hello_no_relay_legacy_dst(void) {
+    DedupCache dc;
+    Packet p = makeHello(0x0001, 0xFFFF);
+    Packet out;
+    RelayContext ctx = { 0x0002, &dc, 1000 };
+    TEST_ASSERT_EQUAL_UINT8(DEC_LOCAL, evaluate(p, ctx, out));
+    TEST_ASSERT_FALSE(prepareRelay(out, 0x0002));
+}
+
+/* HELLO не кэшируется в дедупликации: повторный приём — снова LOCAL */
+static void test_hello_not_deduped(void) {
+    DedupCache dc;
+    Packet p = makeHello(0x0001, 0x0000);
+    Packet out;
+    RelayContext ctx = { 0x0002, &dc, 1000 };
+    TEST_ASSERT_EQUAL_UINT8(DEC_LOCAL, evaluate(p, ctx, out));
+    TEST_ASSERT_EQUAL_UINT8(DEC_LOCAL, evaluate(p, ctx, out));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_ttl_decrements);
@@ -216,5 +262,8 @@ int main(int, char**) {
     RUN_TEST(test_ack_does_not_append_path);
     RUN_TEST(test_msg_id_uniqueness);
     RUN_TEST(test_msg_id_boundaries);
+    RUN_TEST(test_hello_no_relay_broadcast);
+    RUN_TEST(test_hello_no_relay_legacy_dst);
+    RUN_TEST(test_hello_not_deduped);
     return UNITY_END();
 }

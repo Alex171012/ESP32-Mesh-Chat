@@ -32,6 +32,10 @@ bool espnow_link_send_broadcast(const uint8_t* data, size_t len);
 /* Обновить peer-таблицу (вызывать при добавлении известного узла) */
 void espnow_link_add_peer(const uint8_t mac[6]);
 
+/* Счётчики диагностики (Review P1-1): попытки/приём/результаты callback. */
+void espnow_link_stats(uint32_t* tx_attempts, uint32_t* tx_accepted,
+                       uint32_t* tx_ok, uint32_t* tx_fail, uint32_t* rx_ok);
+
 /* Деинициализация */
 void espnow_link_deinit();
 

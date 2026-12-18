@@ -55,9 +55,10 @@ struct Header {
     uint8_t  path_len;
 };
 
-/* Тело DATA: path[] + text — MESH_PROTOCOL §2.4 */
+/* Тело DATA: path[] + text — MESH_PROTOCOL §2.4.
+ * kMaxPath — число узлов; в байтах path занимает kMaxPath*2. */
 struct DataBody {
-    uint8_t  path[kMaxPath];
+    uint8_t  path[kMaxPath * 2];
     uint8_t  path_len;              /* число узлов (по 2 байта) */
     uint8_t  text[kMaxText + 1];
     uint8_t  text_len;
@@ -65,17 +66,19 @@ struct DataBody {
 
 /* Тело ACK: path[] + acked_msg_id + status */
 struct AckBody {
-    uint8_t  path[kMaxPath];
+    uint8_t  path[kMaxPath * 2];
     uint8_t  path_len;
     uint8_t  msg_id[8];             /* node_id + session + seq */
     uint8_t  status;
 };
 
-/* Тело HELLO: name + neighbors */
+/* Тело HELLO: name + neighbors.
+ * name хранит +1 байт под завершающий NUL для безопасного использования
+ * как C-строки после десериализации (Review P1-5). */
 struct HelloBody {
-    uint8_t  name[kMaxName];
+    uint8_t  name[kMaxName + 1];
     uint8_t  name_len;
-    uint8_t  neighbors[kMaxPath];
+    uint8_t  neighbors[kMaxPath * 2];
     uint8_t  neighbor_count;
 };
 

@@ -100,6 +100,12 @@ static void processLine(const char* line) {
         jsonGetString(json, "text", cmd.text, sizeof(cmd.text));
         cmd.ack = true;
         jsonGetBool(json, "ack", &cmd.ack);
+        /* Корреляция для нескольких одновременных отправок (Review P1-4):
+         * клиент шлёт "cid", шлюз возвращает его как "client_id". */
+        if (!jsonGetString(json, "cid", cmd.cid, sizeof(cmd.cid)))
+            jsonGetString(json, "client_id", cmd.cid, sizeof(cmd.cid));
+    } else if (strcmp(type, "hello") == 0 || strcmp(type, "get_info") == 0) {
+        cmd.type = SERIAL_CMD_HELLO;
     } else if (strcmp(type, "nodes") == 0) {
         cmd.type = SERIAL_CMD_NODES;
     } else if (strcmp(type, "ping") == 0) {
@@ -139,6 +145,14 @@ bool serial_gateway_init(uint16_t node_id, uint16_t session,
 
 bool serial_gateway_connected() {
     return true;
+}
+
+void serial_gateway_send_ready() {
+    char ready[96];
+    snprintf(ready, sizeof(ready),
+             "{\"t\":\"ready\",\"node\":%u,\"session\":%u}",
+             (unsigned)g_node, (unsigned)g_sess);
+    serial_gateway_send_json(ready);
 }
 
 void serial_gateway_json_escape(const char* in, char* out, size_t cap) {

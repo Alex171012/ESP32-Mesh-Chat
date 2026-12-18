@@ -1,8 +1,8 @@
 # ARCHITECTURE — архитектура и границы модулей
 
 > **Статус:** ветка `serial-only`. Реализовано: `firmware/lib/mesh_core/`
-> (логика без Arduino), `firmware/src/` (`main`, `serial_gateway`
-> (предстоит), `espnow_link`), `web/js/` (клиент). BLE удален
+> (логика без Arduino), `firmware/src/` (`main`, `serial_gateway`,
+> `espnow_link`), `web/js/` (клиент). BLE удален
 > (история в тэге `ble-baseline`, контракт был `protocol/BLE_API.md`,
 > заменен на `protocol/SERIAL_API.md`).
 
@@ -35,8 +35,8 @@
 ```
 
 Все три платы — **одна прошивка**. Роль шлюза включается, когда к узлу
-подключается BLE-клиент, и выключается, когда клиент отключается. Отдельной
-сборки для шлюза нет.
+подключается serial-клиент по USB, и выключается, когда клиент отключается.
+Отдельной сборки для шлюза нет.
 
 ---
 
@@ -53,7 +53,7 @@ firmware/
 │       └── node_table.h/.cpp — узлы, online/offline
 ├── src/
 │   ├── main.cpp            — setup/loop, склейка модулей
-│   ├── ble_gateway.h/.cpp  — NimBLE, GATT, кадрирование
+│   ├── serial_gateway.h/.cpp — USB-CDC, строки JSON + `\n`
 │   ├── espnow_link.h/.cpp  — ESP-NOW, MAC, отправка
 │   └── config.h            — пины, тайминги, лимиты
 └── test/

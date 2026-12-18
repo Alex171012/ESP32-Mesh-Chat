@@ -13,6 +13,11 @@ Decision evaluate(const Packet& in, const RelayContext& ctx, Packet& out) {
     /* 2. пакет от меня самого — защита от петли */
     if (in.hdr.src == ctx.my_node) return DEC_DROP;
 
+    /* 2b. HELLO — локальный пакет (§5): обрабатываем, никогда не пересылаем.
+     * Раньше HELLO с dst=0xFFFF не считался получателем и уходил в DEC_RELAY,
+     * что давало ложных «прямых соседей» через посредника (Review P1-2). */
+    if (in.hdr.type == TYPE_HELLO) return DEC_LOCAL;
+
     /* 3. msg_id уже в кэше дубликатов — HELLO не кэшируется (§5) */
     if (in.hdr.type != TYPE_HELLO && ctx.dedup) {
         if (ctx.dedup->seen(msgIdOf(in), ctx.now_ms)) return DEC_DROP;
@@ -54,6 +59,9 @@ Decision evaluate(const Packet& in, const RelayContext& ctx, Packet& out) {
 
 bool prepareRelay(Packet& p, uint16_t my_node) {
     if (p.hdr.ttl == 0) return false;
+    /* HELLO никогда не пересылается (§5). Защита в глубину: даже если
+     * evaluate() когда-то вернёт RELAY для HELLO, дальше он не уйдёт. */
+    if (p.hdr.type == TYPE_HELLO) return false;
 
     /* Добавляем себя в path (только для DATA — §6.2 для ACK не нужен) */
     if (p.hdr.type == TYPE_DATA) {

@@ -28,7 +28,11 @@ COM-порт (USB-CDC) на Windows 10/11.
 ```powershell
 git clone https://github.com/Alex171012/ESP32-Mesh-Chat.git
 Set-Location ESP32-Mesh-Chat
+git checkout serial-only
 ```
+
+> Ветка по умолчанию может быть `main` (BLE-версия). Нужна именно
+> `serial-only` — USB-Serial транспорт.
 
 Альтернатива — скачать zip с GitHub, но обновления тогда придётся
 переносить вручную.

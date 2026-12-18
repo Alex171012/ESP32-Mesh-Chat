@@ -164,6 +164,76 @@ static void test_unknown_type(void) {
     TEST_ASSERT_EQUAL_UINT32(0, serialize(p, buf, sizeof(buf)));
 }
 
+/* Review P1-5: имя ровно 24 байта не должно затирать соседнее поле */
+static void test_hello_name_max(void) {
+    Packet p;
+    memset(&p, 0, sizeof(p));
+    p.hdr.type = TYPE_HELLO;
+    p.hdr.ttl = 1;
+    memset(p.body.hello.name, 'A', kMaxName);
+    p.body.hello.name_len = kMaxName;
+    p.body.hello.neighbor_count = 1;
+    p.body.hello.neighbors[0] = 0x11; p.body.hello.neighbors[1] = 0x22;
+
+    uint8_t buf[kMaxPacket];
+    size_t n = serialize(p, buf, sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0);
+    Packet q;
+    TEST_ASSERT_TRUE(deserialize(buf, n, q));
+    TEST_ASSERT_EQUAL_UINT8(kMaxName, q.body.hello.name_len);
+    TEST_ASSERT_EQUAL_UINT8(1, q.body.hello.neighbor_count);
+    TEST_ASSERT_EQUAL_UINT8(0x11, q.body.hello.neighbors[0]);
+    /* NUL-терминатор не должен вылезать за массив */
+    TEST_ASSERT_EQUAL_CHAR('\0', (char)q.body.hello.name[kMaxName]);
+}
+
+/* Review P1-5: DATA с 16 узлами в path (32 байта) — round-trip без OOB */
+static void test_data_path_16_nodes(void) {
+    Packet p;
+    memset(&p, 0, sizeof(p));
+    p.hdr.version = kVersion;
+    p.hdr.type = TYPE_DATA;
+    p.hdr.ttl = 4;
+    p.hdr.src = 0x0001;
+    p.hdr.session = 1;
+    p.hdr.seq = 9;
+    p.hdr.path_len = 16;
+    for (int i = 0; i < 16; i++) {
+        p.body.data.path[i*2] = (uint8_t)(i + 1);
+        p.body.data.path[i*2+1] = 0x00;
+    }
+    p.body.data.text_len = 1;
+    p.body.data.text[0] = 'z';
+    uint8_t buf[kMaxPacket];
+    size_t n = serialize(p, buf, sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0);
+    Packet q;
+    TEST_ASSERT_TRUE(deserialize(buf, n, q));
+    TEST_ASSERT_EQUAL_UINT8(16, q.hdr.path_len);
+    TEST_ASSERT_EQUAL_UINT8(16, q.body.data.path[30]);
+}
+
+/* Review P1-5: HELLO с 32 соседями (64 байта) — round-trip без OOB */
+static void test_hello_32_neighbors(void) {
+    Packet p;
+    memset(&p, 0, sizeof(p));
+    p.hdr.type = TYPE_HELLO;
+    p.hdr.ttl = 1;
+    p.body.hello.name_len = 1;
+    p.body.hello.name[0] = 'x';
+    p.body.hello.neighbor_count = kMaxPath;
+    for (int i = 0; i < kMaxPath; i++) {
+        p.body.hello.neighbors[i*2] = (uint8_t)i;
+        p.body.hello.neighbors[i*2+1] = 0x00;
+    }
+    uint8_t buf[kMaxPacket];
+    size_t n = serialize(p, buf, sizeof(buf));
+    TEST_ASSERT_TRUE(n > 0);
+    Packet q;
+    TEST_ASSERT_TRUE(deserialize(buf, n, q));
+    TEST_ASSERT_EQUAL_UINT8(kMaxPath, q.body.hello.neighbor_count);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_roundtrip_data);
@@ -174,5 +244,8 @@ int main(int, char**) {
     RUN_TEST(test_utf8_roundtrip);
     RUN_TEST(test_hello_roundtrip);
     RUN_TEST(test_unknown_type);
+    RUN_TEST(test_hello_name_max);
+    RUN_TEST(test_data_path_16_nodes);
+    RUN_TEST(test_hello_32_neighbors);
     return UNITY_END();
 }

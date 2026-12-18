@@ -10,10 +10,14 @@ Wi-Fi-роутера и сотовой связи. Связь между пла�
 Это статические HTML/CSS/JS: сборка не нужна, но нужен локальный сервер
 (`http://localhost`), потому что `file://` не является защищённым контекстом.
 
-> **Статус (ветка `serial-only`):** BLE удален (история в тэге `ble-baseline`).
-> Веб-клиент (этапы 1–8) на заглушке, `mesh_core` 29/29, serial-шлюз и
-> `serial.js` — следующие (этап 10 / H2s). Причина: одно радио C3 —
-> BLE+ESP-NOW конфликтуют, провод снимает риск для защиты.
+> **Статус (ветка `serial-only`, 2026-12-18):** BLE удален (история в тэге
+> `ble-baseline`). Serial-шлюз и `serial.js` реализованы (этап 10 / H2s ✅),
+> `mesh_core` — 35/35 тестов. Две платы ESP32-C3 SuperMini вживую видят друг
+> друга и обмениваются сообщениями по ESP-NOW (discovery + broadcast ✅);
+> транспорт заменён на USB, потому что одно радио C3 — BLE+ESP-NOW
+> конфликтуют. На SuperMini мощность TX ограничена 10 dBm
+> (`MESH_ESPNOW_TX_POWER`): у этого клона антенна вплотную к кварцу, и на
+> полной мощности ESP-NOW кадры не проходят (см. MESH_PROTOCOL §5).
 
 ---
 
@@ -40,16 +44,16 @@ Wi-Fi-роутера и сотовой связи. Связь между пла�
 Project_ESPchat/
 ├── firmware/
 │   ├── platformio.ini        ← окружения: native (тесты) + esp32c3 (прошивка)
-│   ├── sdkconfig.defaults    ← фиксация NimBLE (без Bluedroid)
+│   ├── sdkconfig.defaults    ← пустой (BT выключен намеренно)
 │   ├── lib/mesh_core/        ← логика БЕЗ Arduino и ESP-IDF (packet, relay, …)
-│   ├── src/                  ← main, serial_gateway (предстоит), espnow_link, config
+│   ├── src/                  ← main, serial_gateway, espnow_link, config
 │   └── test/                 ← test_packet, test_relay, test_nodes, test_sim
 ├── web/
 │   ├── index.html
 │   ├── css/                  ← base, layout, components
 │   ├── js/
 │   │   ├── ui/               ← chat, nodes, route, status
-│   │   └── transport/        ← serial.js (предстоит) и mock.js
+│   │   └── transport/        ← serial.js и mock.js
 │   └── serve.cmd             ← локальный сервер (см. docs/INSTRUCTIONS.md §5.1)
 ├── protocol/                 ← SERIAL_API, MESH_PROTOCOL
 ├── docs/                     ← WORKFLOW, TEST_PLAN, ARCHITECTURE, WEB_CLIENT_PLAN
@@ -133,8 +137,8 @@ $env:PYTHONIOENCODING = "utf-8"
 | USB-serial | **обнаружен**: COM5 (USB-JTAG `303A:1001`) |
 | МинGW g++ | установлен (winget) — нужен для `pio test -e native*` |
 
-**Плата:** 1 подключена (COM5, `node_id=0xE808`), прошита и работает.
-Ещё 2 не подключены.
+**Платы:** 2 подключены (COM5 `0xE808` и COM7 `0xB0F8`), прошиты одной
+прошивкой, видят друг друга по ESP-NOW и обмениваются сообщениями.
 
 ---
 
@@ -145,16 +149,17 @@ $env:PYTHONIOENCODING = "utf-8"
 1. ✅ Локальный сервер и каркас клиента — **без железа**.
 2. ✅ Интерфейс на заглушке: сценарий 1→2→3, статусы, панель узлов (этапы 1–8).
 3. ✅ Скелет прошивки и `platformio.ini`.
-4. ✅ `mesh_core` реализован и покрыт тестами — **29/29 PASSED**.
+4. ✅ `mesh_core` реализован и покрыт тестами — **35/35 PASSED**.
 5. ✅ Сценарий 1→2→3 проверен в симуляторе (`test_sim`).
 6. ✅ H1: плата прошита, Serial работает, `espnow` поднимается
    (BLE-история в тэге `ble-baseline`).
+7. ✅ H2s: serial-шлюз по USB + `serial.js` (этап 10).
+8. ✅ Две платы вживую по ESP-NOW: discovery + broadcast в обе стороны
+   (2026-12-18; на SuperMini TX power ограничен 10 dBm, см. MESH_PROTOCOL §5).
 
 Дальше (ветка `serial-only`):
 
-7. ⬜ **H2s** — serial-шлюз по USB + `serial.js` (этап 10).
-8. Две платы: ESP-NOW вживую (риск coexistence снят — USB не трогает радио).
-9. Три платы: демонстрация 1→2→3 (H3).
+9. ⬜ Три платы: демонстрация 1→2→3 (H3).
 
 Клиент и прошивка независимы: связаны только контрактом
 [SERIAL_API](protocol/SERIAL_API.md). Подробнее —

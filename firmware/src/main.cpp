@@ -39,13 +39,22 @@ static uint8_t  g_hello_burst_sent = 0;   /* сколько HELLO уже ушл�
 static uint32_t g_last_hello_reply_ms = 0; /* троттлинг ответных HELLO */
 static uint32_t g_last_dedup_sweep = 0;
 static uint32_t g_last_node_sweep = 0;
+static uint32_t g_last_radio_log = 0;     /* периодический [radio]-лог */
+/* Диагностические счётчики discovery (лог раз в 10 с, не JSON) */
+static uint32_t g_hello_tx = 0;
+static uint32_t g_hello_rx = 0;
+static uint32_t g_pkt_rx = 0;             /* пакеты, дошедшие до разбора */
+static uint32_t g_pkt_bad = 0;            /* отброшенные десериализацией */
 
-/* Ожидание ACK: msg_id → время отправки */
+/* Ожидание ACK: msg_id → время отправки.
+ * MESH_PROTOCOL §7.2 п.7: один повтор DATA через тайм-аут с тем же msg_id. */
 struct PendingAck {
     bool     used;
     MsgId    id;
     uint32_t sent_ms;
     uint16_t dst;
+    bool     ack_req;
+    bool     retried;   /* повтор уже был — следующий тайм-аут = failed */
     char     text[MESH_TEXT_LIMIT + 1];
 };
 static const int kMaxPending = 8;
@@ -131,24 +140,32 @@ static void sendStatus(const MsgId& id, const char* state,
     path_str[po++] = ']';
     path_str[po] = 0;
 
+    /* id = node(16) | session(16) | seq(32) → 16 hex-символов, как в
+     * SERIAL_API §4.2 ("0a1b002a00000007"). Раньше session выпадал и id
+     * статуса не совпадал с id сообщения (Review P1-4). */
+    char id_str[17];
+    snprintf(id_str, sizeof(id_str), "%04x%04x%08x",
+             (unsigned)id.node, (unsigned)id.session, (unsigned)id.seq);
     if (rtt_ms > 0) {
         snprintf(json, sizeof(json),
-                 "{\"t\":\"status\",\"id\":\"%08x%08x\",\"state\":\"%s\","
+                 "{\"t\":\"status\",\"id\":\"%s\",\"state\":\"%s\","
                  "\"path\":%s,\"rtt_ms\":%u}",
-                 (unsigned)id.node, (unsigned)id.seq, state, path_str,
+                 id_str, state, path_str,
                  (unsigned)rtt_ms);
     } else {
         snprintf(json, sizeof(json),
-                 "{\"t\":\"status\",\"id\":\"%08x%08x\",\"state\":\"%s\","
+                 "{\"t\":\"status\",\"id\":\"%s\",\"state\":\"%s\","
                  "\"path\":%s}",
-                 (unsigned)id.node, (unsigned)id.seq, state, path_str);
+                 id_str, state, path_str);
     }
     sendJson(json);
 }
 
 /* ---- Отправка DATA ---- */
 
-static bool sendData(uint16_t dst, const char* text, bool ack_req) {
+/* Собрать и отправить DATA. При out_id != nullptr вернуть присвоенный msg_id
+ * (нужен для корреляции accepted ↔ sent/delivered, Review P1-4). */
+static bool sendData(uint16_t dst, const char* text, bool ack_req, MsgId* out_id) {
     Packet p;
     memset(&p, 0, sizeof(p));
     p.hdr.version = kVersion;
@@ -180,21 +197,56 @@ static bool sendData(uint16_t dst, const char* text, bool ack_req) {
     if (!ok) return false;
 
     MsgId id = msgIdOf(p);
+    if (out_id) *out_id = id;
     if (ack_req) {
-        /* Запоминаем для ожидания ACK */
+        /* Запоминаем для ожидания ACK + одного повтора (§7.2 п.7) */
         for (int i = 0; i < kMaxPending; i++) {
             if (!g_pending[i].used) {
                 g_pending[i].used = true;
                 g_pending[i].id = id;
                 g_pending[i].sent_ms = millis();
                 g_pending[i].dst = dst;
+                g_pending[i].ack_req = ack_req;
+                g_pending[i].retried = false;
                 strncpy(g_pending[i].text, text, MESH_TEXT_LIMIT);
+                g_pending[i].text[MESH_TEXT_LIMIT] = 0;
                 break;
             }
         }
     }
     sendStatus(id, "sent", nullptr, 0, 0);
     return true;
+}
+
+/* Повторная отправка того же DATA с тем же msg_id (один раз, §7.2 п.7).
+ * Дедупликация на приёмнике защитит от дубликата в чате. */
+static bool resendPending(PendingAck& slot) {
+    Packet p;
+    memset(&p, 0, sizeof(p));
+    p.hdr.version = kVersion;
+    p.hdr.type = TYPE_DATA;
+    p.hdr.ttl = MESH_DEFAULT_TTL;
+    p.hdr.flags = FLAG_BROADCAST | (slot.ack_req ? FLAG_ACK_REQ : 0);
+    p.hdr.dst = slot.dst;
+    p.hdr.src = slot.id.node;
+    p.hdr.session = slot.id.session;
+    p.hdr.seq = slot.id.seq;
+    p.hdr.hop_count = 0;
+    p.hdr.path_len = 0;
+    size_t tlen = strlen(slot.text);
+    if (tlen > MESH_TEXT_LIMIT) tlen = MESH_TEXT_LIMIT;
+    p.body.data.text_len = (uint8_t)tlen;
+    memcpy(p.body.data.text, slot.text, tlen);
+    uint8_t buf[kMaxPacket];
+    size_t n = serialize(p, buf, sizeof(buf));
+    if (n == 0) return false;
+    uint8_t mac[6];
+    macForNode(slot.dst, mac);
+    bool ok = (slot.dst == 0x0000)
+        ? espnow_link_send_broadcast(buf, n)
+        : espnow_link_send(mac, buf, n);
+    if (ok) sendStatus(slot.id, "sent", nullptr, 0, 0);
+    return ok;
 }
 
 /* ---- Обработка входящих ESP-NOW ---- */
@@ -206,8 +258,10 @@ static void sendHello();
 
 static void onEspNowRecv(const uint8_t* data, size_t len,
                          const uint8_t* src_mac, int8_t rssi) {
+    (void)src_mac;
+    g_pkt_rx++;
     Packet in;
-    if (!deserialize(data, len, in)) return;
+    if (!deserialize(data, len, in)) { g_pkt_bad++; return; }
 
     RelayContext ctx = { g_node_id, &g_dedup, millis() };
     Packet out;
@@ -245,11 +299,15 @@ static void onEspNowRecv(const uint8_t* data, size_t len,
                 path_str[po++] = ']';
                 path_str[po] = 0;
 
+                char msg_id_str[17];
+                snprintf(msg_id_str, sizeof(msg_id_str), "%04x%04x%08x",
+                         (unsigned)in.hdr.src, (unsigned)in.hdr.session,
+                         (unsigned)in.hdr.seq);
                 snprintf(json, sizeof(json),
-                         "{\"t\":\"msg\",\"id\":\"%08x%08x\",\"src\":%u,"
+                         "{\"t\":\"msg\",\"id\":\"%s\",\"src\":%u,"
                          "\"src_name\":\"%s\",\"dst\":%u,\"text\":\"%s\","
                          "\"path\":%s,\"hops\":%u,\"rssi\":%d,\"ts\":%u}",
-                         (unsigned)in.hdr.src, (unsigned)in.hdr.seq,
+                         msg_id_str,
                          (unsigned)in.hdr.src,
                          src_name_esc,
                          (unsigned)in.hdr.dst,
@@ -287,6 +345,7 @@ static void onEspNowRecv(const uint8_t* data, size_t len,
 
     /* HELLO → обновить таблицу узлов */
     if (in.hdr.type == TYPE_HELLO) {
+        g_hello_rx++;
         bool unknown = (g_nodes.find(in.hdr.src) == nullptr);
         char nm[MESH_NAME_LIMIT + 1] = {0};
         memcpy(nm, in.body.hello.name, in.body.hello.name_len);
@@ -317,10 +376,15 @@ static void sendHello() {
     p.hdr.type = TYPE_HELLO;
     p.hdr.ttl = 1;
     p.hdr.flags = 0;
-    p.hdr.dst = 0xFFFF;
+    /* dst=0x0000 = «всем» (MESH_PROTOCOL §1.1, §2.1). 0xFFFF зарезервирован
+     * и старым кодом ошибочно использовался здесь: isRecipient() его не
+     * признавал получателем и HELLO уходил в ретрансляцию (Review P1-2). */
+    p.hdr.dst = 0x0000;
     p.hdr.src = g_node_id;
     p.hdr.session = g_session;
-    p.hdr.seq = g_seq;
+    /* seq обязан расти каждый HELLO (§1.3): раньше переиспользовался g_seq
+     * без инкремента — один msg_id на сессию. */
+    p.hdr.seq = nextSeq();
     p.hdr.hop_count = 0;
     p.hdr.path_len = 0;
 
@@ -343,7 +407,11 @@ static void sendHello() {
 
     uint8_t buf[kMaxPacket];
     size_t n = serialize(p, buf, sizeof(buf));
-    if (n > 0) espnow_link_send_broadcast(buf, n);
+    if (n > 0) {
+        g_hello_tx++;
+        if (!espnow_link_send_broadcast(buf, n))
+            Serial.println("[hello] tx FAILED");
+    }
 }
 
 /* ---- Обработка ACK ---- */
@@ -365,38 +433,78 @@ static void onAck(const Packet& ack) {
 static void onSerialCmd(const SerialCommand& cmd) {
     switch (cmd.type) {
     case SERIAL_CMD_SEND: {
-        bool ok = sendData(cmd.dst, cmd.text, cmd.ack);
-        /* Принято шлюзом — сразу (SERIAL_API §4.2) */
+        MsgId gw_id = {0, 0, 0};
+        bool ok = sendData(cmd.dst, cmd.text, cmd.ack, &gw_id);
+        /* Принято шлюзом — сразу (SERIAL_API §4.2).
+         * Review P1-4: возвращаем client_id вместе с полным msg_id
+         * (node+session+seq), чтобы клиент сопоставил несколько
+         * одновременных отправок. Без cid — старый формат для совместимости. */
         if (serial_gateway_connected()) {
-            char json[128];
-            snprintf(json, sizeof(json),
-                     "{\"t\":\"status\",\"id\":\"local\",\"state\":\"%s\"}",
-                     ok ? "accepted" : "failed");
+            char json[192];
+            if (!ok) {
+                if (cmd.cid[0]) {
+                    char cid_esc[80];
+                    serial_gateway_json_escape(cmd.cid, cid_esc, sizeof(cid_esc));
+                    snprintf(json, sizeof(json),
+                             "{\"t\":\"status\",\"id\":\"local\",\"client_id\":\"%s\","
+                             "\"state\":\"failed\"}", cid_esc);
+                } else {
+                    snprintf(json, sizeof(json),
+                             "{\"t\":\"status\",\"id\":\"local\",\"state\":\"failed\"}");
+                }
+            } else if (cmd.cid[0]) {
+                char cid_esc[80];
+                serial_gateway_json_escape(cmd.cid, cid_esc, sizeof(cid_esc));
+                snprintf(json, sizeof(json),
+                         "{\"t\":\"status\",\"id\":\"%04x%04x%08x\","
+                         "\"client_id\":\"%s\",\"state\":\"accepted\"}",
+                         (unsigned)gw_id.node, (unsigned)gw_id.session,
+                         (unsigned)gw_id.seq, cid_esc);
+            } else {
+                snprintf(json, sizeof(json),
+                         "{\"t\":\"status\",\"id\":\"local\",\"state\":\"accepted\"}");
+            }
             sendJson(json);
         }
         break;
     }
     case SERIAL_CMD_NODES: {
-        /* Список узлов: соседи и mesh раздельно (SERIAL_API §4.2) */
+        /* Список узлов: соседи и mesh раздельно (SERIAL_API §4.2).
+         * Review P2-10: запятая обязана идти по факту первой выведенной
+         * записи, а не по индексу слота; snprintf возвращает требуемую
+         * длину, поэтому off нельзя двигать без проверки переполнения. */
         char json[1024];
         size_t off = snprintf(json, sizeof(json), "{\"t\":\"nodes\",\"list\":[");
+        if (off >= sizeof(json)) off = sizeof(json) - 1;
+        bool first = true;
         for (int i = 0; i < NodeTable::kCapacity; i++) {
             const NodeEntry* e = g_nodes.at(i);
             if (!e) continue;
             char name_esc[64];
             serial_gateway_json_escape(e->name, name_esc, sizeof(name_esc));
-            off += snprintf(&json[off], sizeof(json) - off,
+            if (off >= sizeof(json) - 10) break;
+            int r = snprintf(&json[off], sizeof(json) - off,
                 "%s{\"id\":%u,\"name\":\"%s\",\"neighbor\":%s,"
                 "\"online\":%s,\"rssi\":%d,\"last_seen_ms\":%u}",
-                (i == 0) ? "" : ",",
+                first ? "" : ",",
                 (unsigned)e->id, name_esc,
                 e->neighbor ? "true" : "false",
                 e->online ? "true" : "false",
                 (int)e->rssi,
                 (unsigned)(millis() - e->last_seen_ms));
-            if (off >= sizeof(json) - 10) break;
+            if (r < 0) break;
+            if ((size_t)r >= sizeof(json) - off) break; /* не влезло — режем */
+            off += (size_t)r;
+            first = false;
         }
-        snprintf(&json[off], sizeof(json) - off, "]}");
+        if (off < sizeof(json) - 3) {
+            snprintf(&json[off], sizeof(json) - off, "]}");
+        } else {
+            /* Нет места даже под закрытие: усекаем хвост корректно. */
+            json[sizeof(json) - 3] = ']';
+            json[sizeof(json) - 2] = '}';
+            json[sizeof(json) - 1] = 0;
+        }
         sendJson(json);
         break;
     }
@@ -438,6 +546,12 @@ static void onSerialCmd(const SerialCommand& cmd) {
     case SERIAL_CMD_CLEAR_NAME: {
         clearNameInNvs();
         sendJson("{\"t\":\"name\",\"name\":null,\"assigned\":false}");
+        break;
+    }
+    case SERIAL_CMD_HELLO: {
+        /* Явный запрос идентификации при открытии порта без перезагрузки
+         * (Review P2-7): клиент шлёт {"t":"hello"} после open(). */
+        serial_gateway_send_ready();
         break;
     }
     default:
@@ -535,12 +649,40 @@ void loop() {
         g_nodes.sweep(now);
     }
 
-    /* Тайм-аут ожидания ACK — 5 с */
+    /* Диагностика радио раз в 10 с: фактический канал + счётчики.
+     * Разделяет случаи: канал ушёл / send_cb не срабатывает / rx=0. */
+    if (g_last_radio_log == 0 || now - g_last_radio_log >= MESH_HELLO_PERIOD_MS) {
+        g_last_radio_log = now;
+        uint32_t att = 0, acc = 0, cok = 0, cfail = 0, rx = 0;
+        espnow_link_stats(&att, &acc, &cok, &cfail, &rx);
+        uint8_t ch = 0;
+        wifi_second_chan_t sch = WIFI_SECOND_CHAN_NONE;
+        esp_wifi_get_channel(&ch, &sch);
+        Serial.printf("[radio] ch=%u tx_att=%u tx_acc=%u cb_ok=%u cb_fail=%u "
+                      "rx_cb=%u pkt_rx=%u pkt_bad=%u hello_tx=%u hello_rx=%u\n",
+                      (unsigned)ch, (unsigned)att, (unsigned)acc,
+                      (unsigned)cok, (unsigned)cfail, (unsigned)rx,
+                      (unsigned)g_pkt_rx, (unsigned)g_pkt_bad,
+                      (unsigned)g_hello_tx, (unsigned)g_hello_rx);
+    }
+
+    /* Тайм-аут ожидания ACK — 5 с + один повтор с тем же msg_id (§7.2 п.7,
+     * Review P2-9 частично: полный source-routing ACK требует MAC соседей,
+     * повтор — обязательный минимум). */
     for (int i = 0; i < kMaxPending; i++) {
         if (!g_pending[i].used) continue;
         if (now - g_pending[i].sent_ms > MESH_ACK_TIMEOUT_MS) {
-            sendStatus(g_pending[i].id, "failed", nullptr, 0, 0);
-            g_pending[i].used = false;
+            if (!g_pending[i].retried) {
+                g_pending[i].retried = true;
+                g_pending[i].sent_ms = now;
+                if (!resendPending(g_pending[i])) {
+                    sendStatus(g_pending[i].id, "failed", nullptr, 0, 0);
+                    g_pending[i].used = false;
+                }
+            } else {
+                sendStatus(g_pending[i].id, "failed", nullptr, 0, 0);
+                g_pending[i].used = false;
+            }
         }
     }
 

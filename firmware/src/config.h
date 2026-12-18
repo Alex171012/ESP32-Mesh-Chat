@@ -6,6 +6,11 @@
 #define MESH_ESPNOW_CHANNEL     1
 #define MESH_ESPNOW_SSID        "mesh"
 #define MESH_ESPNOW_PASS        ""
+/* TX power в единицах 0.25 dBm: 40 = 10 dBm.
+ * ESP32-C3 SuperMini (клон): антенна вплотную к кварцу, на полной мощности
+ * ESP-NOW фреймы не проходят (проверено на железе 2026-12-18: при 10 dBm
+ * связь в обе стороны, RSSI -47..-51; на максимуме — полный ноль). */
+#define MESH_ESPNOW_TX_POWER    40
 
 /* Тайминги (MESH_PROTOCOL §5, ARCHITECTURE §4) */
 #define MESH_HELLO_PERIOD_MS    10000

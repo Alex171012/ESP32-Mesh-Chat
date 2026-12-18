@@ -42,12 +42,34 @@ var serial = (function () {
   var portLabel = null;
 
   var pendingSendId = null;
+  /* Review P1-4: несколько одновременных отправок. cid → localId (ожидают
+   * accepted), gwId → localId (принятые шлюзом, ждут sent/delivered/failed). */
+  var pendingByCid = {};
+  var gwToLocal = {};
 
   function mapStatusId(gatewayId) {
     if (gatewayId == null || gatewayId === "local") {
       return pendingSendId || gatewayId;
     }
+    if (gwToLocal[gatewayId]) return gwToLocal[gatewayId];
     return gatewayId;
+  }
+
+  function resolveStatusId(o) {
+    var cid = o.client_id || o.cid || null;
+    var gid = (o.id != null && o.id !== "local") ? String(o.id) : null;
+    if (cid && pendingByCid[cid]) {
+      if (gid) gwToLocal[gid] = cid;
+      if (o.state === "accepted" || o.state === "failed") delete pendingByCid[cid];
+      /* failed без gw id чистим маппинг позже по тайм-ауту шлюза */
+      return cid;
+    }
+    if (gid && gwToLocal[gid]) {
+      var local = gwToLocal[gid];
+      if (o.state === "delivered" || o.state === "failed") delete gwToLocal[gid];
+      return local;
+    }
+    return mapStatusId(o.id);
   }
 
   /* ---- Вспомогательные ---- */
@@ -106,7 +128,9 @@ var serial = (function () {
 
         case "status":
           fire("status", {
-            id: mapStatusId(o.id),
+            id: resolveStatusId(o),
+            gw_id: (o.id && o.id !== "local") ? o.id : null,
+            client_id: o.client_id || o.cid || null,
             state: o.state,
             path: o.path,
             hops: o.hops,
@@ -248,6 +272,9 @@ var serial = (function () {
       fire("link", { connected: true, gateway: null, port: portLabel });
       startTick();
       startReader();
+      /* Review P2-7: ready приходит только при загрузке; при переоткрытии
+       * порта без reset плата молчит — явно запрашиваем идентификацию. */
+      try { sendFrame({ t: "hello" }); } catch (e) {}
       /* ready придёт сам из платы; запросим следом узлы и имя */
     }).catch(function (e) {
       connected = false;
@@ -314,12 +341,14 @@ var serial = (function () {
     var localId = "serial-" + Date.now().toString(36) + "-" +
                   Math.random().toString(36).slice(2, 7);
     pendingSendId = localId;
+    pendingByCid[localId] = true;
 
     sendFrame({
       t: "send",
       dst: cmd.dst || 0,
       text: cmd.text,
-      ack: cmd.ack !== false
+      ack: cmd.ack !== false,
+      cid: localId
     });
     return localId;
   }
